@@ -263,16 +263,16 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
 
     -- ── Search EditBox ────────────────────────────────────────────────────────
     searchBox = CreateFrame("EditBox", "AddonListSearchBox", AddonList, "InputBoxTemplate")
-    searchBox:SetSize(160, 20)
+    searchBox:SetSize(80, 20)
     -- Anchor just above the top-left of the scroll frame
-    searchBox:SetPoint("BOTTOMLEFT", AddonListScrollFrame, "TOPLEFT", 2, 4)
+    searchBox:SetPoint("BOTTOMLEFT", AddonListScrollFrame, "TOPLEFT", 185, 15)
+    -- searchBox:SetPoint("BOTTOMLEFT", AddonListScrollFrame, "TOPLEFT", 30, 45) -- v1
     searchBox:SetAutoFocus(false)
     searchBox:SetMaxLetters(64)
-
     -- "Search:" label to the left of the box
     local label = AddonList:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     label:SetPoint("RIGHT", searchBox, "LEFT", -4, 0)
-    label:SetText("Search:")
+    label:SetText("Search: ")
 
     -- × clear button to the right of the box
     local clearBtn = CreateFrame("Button", nil, AddonList)
@@ -283,7 +283,6 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
     clearBtn:GetHighlightTexture():SetAlpha(0.5)
     clearBtn:SetScript("OnClick", function()
         searchBox:SetText("")
-        searchBox:ClearFocus()
         AddonList_Update()
     end)
     clearBtn:SetScript("OnEnter", function(btn)
@@ -291,6 +290,7 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
         GameTooltip:SetText("Clear search", 1, 1, 1)
         GameTooltip:Show()
     end)
+    
     clearBtn:SetScript("OnLeave", function()
         GameTooltip:Hide()
     end)
@@ -306,9 +306,7 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
         AddonList_Update()
     end)
 
-    searchBox:SetScript("OnEnterPressed", function(self)
-        self:ClearFocus()
-    end)
+
 
     -- ── Clear search when AddonList is opened ─────────────────────────────────
     -- (so you don't reopen the window to a stale filter from last session)
@@ -316,7 +314,7 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
     AddonList:SetScript("OnShow", function(self, ...)
         if origOnShow then origOnShow(self, ...) end
         searchBox:SetText("")
-        searchBox:ClearFocus()
+        searchBox:SetFocus()
     end)
 
     -- Initial population so the list is correct immediately
