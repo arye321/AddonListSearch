@@ -1,0 +1,5 @@
+## Interface: 11508
+## Title: AddonList Search
+## Notes: Adds a search/filter box to the addon list window at character select.
+## Version: 1.0
+AddonListSearch.lua
