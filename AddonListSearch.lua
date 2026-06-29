@@ -1,28 +1,16 @@
 -- AddonListSearch.lua
 -- Adds a search/filter box to the WoW Classic Era addon list window.
---
--- How it works:
---   AddonList_Update() iterates addons using GetNumAddOns() / GetAddOnInfo(i).
---   We temporarily shim those two globals during each update call so the
---   original Blizzard function sees only the filtered subset — no need to
---   replicate its internal button-population logic.
---
---   EnableAddOn / DisableAddOn are permanently shimmed so that button click
---   handlers (which fire outside our filterActive window) still resolve the
---   filtered display-index back to the real addon index via indexMap.
 
 local filteredAddons = {}   -- ordered list of real addon indices that match query
-local indexMap       = {}   -- maps display-position (i + scrollOffset) -> real index
 local searchBox             -- the EditBox widget we create
 local filterActive   = false
+local origAddonList_Update
 
--- ── Preserve originals before shimming ───────────────────────────────────────
+-- ── Preserve originals ───────────────────────────────────────────────────────
 
 -- Save original globals if they exist
 local origGlobalGetNumAddOns = GetNumAddOns
 local origGlobalGetAddOnInfo = GetAddOnInfo
-local origGlobalEnableAddOn  = EnableAddOn
-local origGlobalDisableAddOn = DisableAddOn
 local origGlobalGetAddOnEnableState = GetAddOnEnableState
 local origGlobalGetAddOnMetadata = GetAddOnMetadata
 local origGlobalGetAddOnDependencies = GetAddOnDependencies
@@ -30,14 +18,12 @@ local origGlobalIsAddOnLoaded = IsAddOnLoaded
 local origGlobalLoadAddOn = LoadAddOn
 
 -- Save original C_AddOns if they exist
-local origCGetNumAddOns, origCGetAddOnInfo, origCEnableAddOn, origCDisableAddOn
+local origCGetNumAddOns, origCGetAddOnInfo
 local origCGetAddOnEnableState, origCGetAddOnMetadata, origCGetAddOnDependencies, origCIsAddOnLoaded, origCLoadAddOn
 
 if C_AddOns then
     origCGetNumAddOns = C_AddOns.GetNumAddOns
     origCGetAddOnInfo = C_AddOns.GetAddOnInfo
-    origCEnableAddOn  = C_AddOns.EnableAddOn
-    origCDisableAddOn = C_AddOns.DisableAddOn
     origCGetAddOnEnableState = C_AddOns.GetAddOnEnableState
     origCGetAddOnMetadata = C_AddOns.GetAddOnMetadata
     origCGetAddOnDependencies = C_AddOns.GetAddOnDependencies
@@ -58,164 +44,106 @@ local function GetOriginalAddOnInfo(i)
     end
 end
 
--- ── Shimmed globals ───────────────────────────────────────────────────────────
+-- ── Get Real Index ───────────────────────────────────────────────────────────
 
-if origGlobalGetNumAddOns then
-    GetNumAddOns = function(...)
-        return filterActive and #filteredAddons or origGlobalGetNumAddOns(...)
+local function GetRealIndex(i)
+    if type(i) ~= "number" then
+        return i
+    end
+    return filteredAddons[i]
+end
+
+-- ── Shim Functions ───────────────────────────────────────────────────────────
+
+local function ShimGlobalGetNumAddOns(...)
+    return filterActive and #filteredAddons or (origGlobalGetNumAddOns and origGlobalGetNumAddOns(...) or 0)
+end
+
+local function ShimGlobalGetAddOnInfo(i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalGetAddOnInfo then
+        return origGlobalGetAddOnInfo(real, ...)
     end
 end
 
-if origGlobalGetAddOnInfo then
-    GetAddOnInfo = function(i, ...)
-        if filterActive and type(i) == "number" then
-            local real = filteredAddons[i]
-            if real then
-                indexMap[i] = real          -- record mapping for later Enable/Disable calls
-                return origGlobalGetAddOnInfo(real, ...)
-            end
-            return nil
-        end
-        return origGlobalGetAddOnInfo(i, ...)
+local function ShimGlobalGetAddOnEnableState(character, i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalGetAddOnEnableState then
+        return origGlobalGetAddOnEnableState(character, real, ...)
     end
 end
 
-if origGlobalEnableAddOn then
-    EnableAddOn = function(i, ...)
-        origGlobalEnableAddOn(indexMap[i] or i, ...)
+local function ShimGlobalGetAddOnMetadata(i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalGetAddOnMetadata then
+        return origGlobalGetAddOnMetadata(real, ...)
     end
 end
 
-if origGlobalDisableAddOn then
-    DisableAddOn = function(i, ...)
-        origGlobalDisableAddOn(indexMap[i] or i, ...)
+local function ShimGlobalGetAddOnDependencies(i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalGetAddOnDependencies then
+        return origGlobalGetAddOnDependencies(real, ...)
     end
 end
 
-if origGlobalGetAddOnEnableState then
-    GetAddOnEnableState = function(character, i, ...)
-        if filterActive and type(i) == "number" then
-            return origGlobalGetAddOnEnableState(character, filteredAddons[i] or i, ...)
-        end
-        return origGlobalGetAddOnEnableState(character, i, ...)
+local function ShimGlobalIsAddOnLoaded(i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalIsAddOnLoaded then
+        return origGlobalIsAddOnLoaded(real, ...)
     end
 end
 
-if origGlobalGetAddOnMetadata then
-    GetAddOnMetadata = function(i, ...)
-        if filterActive and type(i) == "number" then
-            return origGlobalGetAddOnMetadata(filteredAddons[i] or i, ...)
-        end
-        return origGlobalGetAddOnMetadata(i, ...)
+local function ShimGlobalLoadAddOn(i, ...)
+    local real = GetRealIndex(i)
+    if real and origGlobalLoadAddOn then
+        return origGlobalLoadAddOn(real, ...)
     end
 end
 
-if origGlobalGetAddOnDependencies then
-    GetAddOnDependencies = function(i, ...)
-        if filterActive and type(i) == "number" then
-            return origGlobalGetAddOnDependencies(filteredAddons[i] or i, ...)
-        end
-        return origGlobalGetAddOnDependencies(i, ...)
+local function ShimCGetNumAddOns(...)
+    return filterActive and #filteredAddons or (origCGetNumAddOns and origCGetNumAddOns(...) or 0)
+end
+
+local function ShimCGetAddOnInfo(i, ...)
+    local real = GetRealIndex(i)
+    if real and origCGetAddOnInfo then
+        return origCGetAddOnInfo(real, ...)
     end
 end
 
-if origGlobalIsAddOnLoaded then
-    IsAddOnLoaded = function(i, ...)
-        if filterActive and type(i) == "number" then
-            return origGlobalIsAddOnLoaded(filteredAddons[i] or i, ...)
-        end
-        return origGlobalIsAddOnLoaded(i, ...)
+local function ShimCGetAddOnEnableState(i, character, ...)
+    local real = GetRealIndex(i)
+    if real and origCGetAddOnEnableState then
+        return origCGetAddOnEnableState(real, character, ...)
     end
 end
 
-if origGlobalLoadAddOn then
-    LoadAddOn = function(i, ...)
-        if filterActive and type(i) == "number" then
-            return origGlobalLoadAddOn(filteredAddons[i] or i, ...)
-        end
-        return origGlobalLoadAddOn(i, ...)
+local function ShimCGetAddOnMetadata(i, ...)
+    local real = GetRealIndex(i)
+    if real and origCGetAddOnMetadata then
+        return origCGetAddOnMetadata(real, ...)
     end
 end
 
--- ── Shimmed C_AddOns ─────────────────────────────────────────────────────────
-
-if C_AddOns then
-    if origCGetNumAddOns then
-        C_AddOns.GetNumAddOns = function(...)
-            return filterActive and #filteredAddons or origCGetNumAddOns(...)
-        end
+local function ShimCGetAddOnDependencies(i, ...)
+    local real = GetRealIndex(i)
+    if real and origCGetAddOnDependencies then
+        return origCGetAddOnDependencies(real, ...)
     end
+end
 
-    if origCGetAddOnInfo then
-        C_AddOns.GetAddOnInfo = function(i, ...)
-            if filterActive and type(i) == "number" then
-                local real = filteredAddons[i]
-                if real then
-                    indexMap[i] = real          -- record mapping for later Enable/Disable calls
-                    return origCGetAddOnInfo(real, ...)
-                end
-                return nil
-            end
-            return origCGetAddOnInfo(i, ...)
-        end
+local function ShimCIsAddOnLoaded(i, ...)
+    local real = GetRealIndex(i)
+    if real and origCIsAddOnLoaded then
+        return origCIsAddOnLoaded(real, ...)
     end
+end
 
-    if origCEnableAddOn then
-        C_AddOns.EnableAddOn = function(i, ...)
-            origCEnableAddOn(indexMap[i] or i, ...)
-        end
-    end
-
-    if origCDisableAddOn then
-        C_AddOns.DisableAddOn = function(i, ...)
-            origCDisableAddOn(indexMap[i] or i, ...)
-        end
-    end
-
-    if origCGetAddOnEnableState then
-        -- Remember: Modern C_AddOns parameter order is GetAddOnEnableState(addon, character)
-        C_AddOns.GetAddOnEnableState = function(i, character, ...)
-            if filterActive and type(i) == "number" then
-                return origCGetAddOnEnableState(filteredAddons[i] or i, character, ...)
-            end
-            return origCGetAddOnEnableState(i, character, ...)
-        end
-    end
-
-    if origCGetAddOnMetadata then
-        C_AddOns.GetAddOnMetadata = function(i, ...)
-            if filterActive and type(i) == "number" then
-                return origCGetAddOnMetadata(filteredAddons[i] or i, ...)
-            end
-            return origCGetAddOnMetadata(i, ...)
-        end
-    end
-
-    if origCGetAddOnDependencies then
-        C_AddOns.GetAddOnDependencies = function(i, ...)
-            if filterActive and type(i) == "number" then
-                return origCGetAddOnDependencies(filteredAddons[i] or i, ...)
-            end
-            return origCGetAddOnDependencies(i, ...)
-        end
-    end
-
-    if origCIsAddOnLoaded then
-        C_AddOns.IsAddOnLoaded = function(i, ...)
-            if filterActive and type(i) == "number" then
-                return origCIsAddOnLoaded(filteredAddons[i] or i, ...)
-            end
-            return origCIsAddOnLoaded(i, ...)
-        end
-    end
-
-    if origCLoadAddOn then
-        C_AddOns.LoadAddOn = function(i, ...)
-            if filterActive and type(i) == "number" then
-                return origCLoadAddOn(filteredAddons[i] or i, ...)
-            end
-            return origCLoadAddOn(i, ...)
-        end
+local function ShimCLoadAddOn(i, ...)
+    local real = GetRealIndex(i)
+    if real and origCLoadAddOn then
+        return origCLoadAddOn(real, ...)
     end
 end
 
@@ -223,7 +151,6 @@ end
 
 local function BuildFilteredList()
     wipe(filteredAddons)
-    wipe(indexMap)
 
     local query = ""
     if searchBox then
@@ -244,19 +171,81 @@ end
 
 local function FilteredAddonList_Update()
     BuildFilteredList()
+    
+    -- Swap globals to shimmed versions
+    if origGlobalGetNumAddOns then GetNumAddOns = ShimGlobalGetNumAddOns end
+    if origGlobalGetAddOnInfo then GetAddOnInfo = ShimGlobalGetAddOnInfo end
+    if origGlobalGetAddOnEnableState then GetAddOnEnableState = ShimGlobalGetAddOnEnableState end
+    if origGlobalGetAddOnMetadata then GetAddOnMetadata = ShimGlobalGetAddOnMetadata end
+    if origGlobalGetAddOnDependencies then GetAddOnDependencies = ShimGlobalGetAddOnDependencies end
+    if origGlobalIsAddOnLoaded then IsAddOnLoaded = ShimGlobalIsAddOnLoaded end
+    if origGlobalLoadAddOn then LoadAddOn = ShimGlobalLoadAddOn end
+    
+    if C_AddOns then
+        if origCGetNumAddOns then C_AddOns.GetNumAddOns = ShimCGetNumAddOns end
+        if origCGetAddOnInfo then C_AddOns.GetAddOnInfo = ShimCGetAddOnInfo end
+        if origCGetAddOnEnableState then C_AddOns.GetAddOnEnableState = ShimCGetAddOnEnableState end
+        if origCGetAddOnMetadata then C_AddOns.GetAddOnMetadata = ShimCGetAddOnMetadata end
+        if origCGetAddOnDependencies then C_AddOns.GetAddOnDependencies = ShimCGetAddOnDependencies end
+        if origCIsAddOnLoaded then C_AddOns.IsAddOnLoaded = ShimCIsAddOnLoaded end
+        if origCLoadAddOn then C_AddOns.LoadAddOn = ShimCLoadAddOn end
+    end
+    
     filterActive = true
-    origAddonList_Update()
+    
+    local success, err = pcall(origAddonList_Update)
+    
     filterActive = false
+    
+    -- Restore original globals/methods immediately
+    if origGlobalGetNumAddOns then GetNumAddOns = origGlobalGetNumAddOns end
+    if origGlobalGetAddOnInfo then GetAddOnInfo = origGlobalGetAddOnInfo end
+    if origGlobalGetAddOnEnableState then GetAddOnEnableState = origGlobalGetAddOnEnableState end
+    if origGlobalGetAddOnMetadata then GetAddOnMetadata = origGlobalGetAddOnMetadata end
+    if origGlobalGetAddOnDependencies then GetAddOnDependencies = origGlobalGetAddOnDependencies end
+    if origGlobalIsAddOnLoaded then IsAddOnLoaded = origGlobalIsAddOnLoaded end
+    if origGlobalLoadAddOn then LoadAddOn = origGlobalLoadAddOn end
+    
+    if C_AddOns then
+        if origCGetNumAddOns then C_AddOns.GetNumAddOns = origCGetNumAddOns end
+        if origCGetAddOnInfo then C_AddOns.GetAddOnInfo = origCGetAddOnInfo end
+        if origCGetAddOnEnableState then C_AddOns.GetAddOnEnableState = origCGetAddOnEnableState end
+        if origCGetAddOnMetadata then C_AddOns.GetAddOnMetadata = origCGetAddOnMetadata end
+        if origCGetAddOnDependencies then C_AddOns.GetAddOnDependencies = origCGetAddOnDependencies end
+        if origCIsAddOnLoaded then C_AddOns.IsAddOnLoaded = origCIsAddOnLoaded end
+        if origCLoadAddOn then C_AddOns.LoadAddOn = origCLoadAddOn end
+    end
+    
+    if not success then
+        error(err)
+    end
+    
+    -- Now, update all shown addon list entry IDs to the real indices
+    local i = 1
+    while true do
+        local entry = _G["AddonListEntry" .. i]
+        if not entry then break end
+        if entry:IsShown() then
+            local filteredIndex = entry:GetID()
+            if filteredIndex and filteredIndex > 0 then
+                local realIndex = filteredAddons[filteredIndex]
+                if realIndex then
+                    entry:SetID(realIndex)
+                end
+            end
+        end
+        i = i + 1
+    end
 end
 
--- ── One-time setup ────────────────────────────────────────────────────────────
+-- ── Setup Function ───────────────────────────────────────────────────────────
 
-local setupFrame = CreateFrame("Frame")
-setupFrame:RegisterEvent("ADDON_LOADED")
-setupFrame:SetScript("OnEvent", function(self, event, name)
-    if name ~= "AddonListSearch" then return end
-    self:UnregisterEvent("ADDON_LOADED")
+local hooked = false
 
+local function HookAddonList()
+    if hooked then return end
+    if not AddonList or not AddonList_Update then return end
+    
     -- Capture Blizzard's update function, then replace it
     origAddonList_Update = AddonList_Update
     AddonList_Update = FilteredAddonList_Update
@@ -266,7 +255,6 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
     searchBox:SetSize(80, 20)
     -- Anchor just above the top-left of the scroll frame
     searchBox:SetPoint("BOTTOMLEFT", AddonListScrollFrame, "TOPLEFT", 185, 15)
-    -- searchBox:SetPoint("BOTTOMLEFT", AddonListScrollFrame, "TOPLEFT", 30, 45) -- v1
     searchBox:SetAutoFocus(false)
     searchBox:SetMaxLetters(64)
     -- "Search:" label to the left of the box
@@ -306,8 +294,6 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
         AddonList_Update()
     end)
 
-
-
     -- ── Clear search when AddonList is opened ─────────────────────────────────
     -- (so you don't reopen the window to a stale filter from last session)
     local origOnShow = AddonList:GetScript("OnShow")
@@ -319,4 +305,26 @@ setupFrame:SetScript("OnEvent", function(self, event, name)
 
     -- Initial population so the list is correct immediately
     BuildFilteredList()
+    
+    hooked = true
+end
+
+-- ── Event Registration ───────────────────────────────────────────────────────
+
+local setupFrame = CreateFrame("Frame")
+setupFrame:RegisterEvent("ADDON_LOADED")
+setupFrame:SetScript("OnEvent", function(self, event, name)
+    if name == "AddonListSearch" or name == "Blizzard_AddOnList" then
+        if AddonList and AddonList_Update then
+            HookAddonList()
+            if hooked then
+                self:UnregisterEvent("ADDON_LOADED")
+            end
+        end
+    end
 end)
+
+-- In case it is already loaded
+if AddonList and AddonList_Update then
+    HookAddonList()
+end
